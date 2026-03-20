@@ -17,7 +17,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import signal
 from config.settings import Config
 from database.models import init_db
-from core.orchestrator import Orchestrator
 from bot.handlers import handle_message
 from task_queue.worker import task_worker
 
@@ -48,8 +47,6 @@ def main():
     # 2. Initialize database
     init_db()
 
-    # 3. Create orchestrator
-    orchestrator = Orchestrator()
 
     # 4. Graceful Shutdown Handler
     def signal_handler(sig, frame):
@@ -86,7 +83,7 @@ def main():
             for update in updates:
                 offset = update["update_id"] + 1
                 try:
-                    handle_message(orchestrator, update)
+                    handle_message(update)
                 except Exception as e:
                     logger.error(f"Error handling update: {e}", exc_info=True)
 

@@ -10,6 +10,7 @@ import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
+from openai import OpenAI
 from config.settings import Config
 from core.retry import retry_with_backoff
 from ai.prompt_builder import IMAGE_STYLE_SUFFIX
@@ -18,51 +19,47 @@ logger = logging.getLogger(__name__)
 
 
 class ImageEngine:
-    """Generates images using Google Imagen REST API with parallel processing."""
-
-    MODELS_TO_TRY = [
-        "imagen-4.0-generate-001",
-        "imagen-4.0-fast-generate-001",
-        "gemini-2.0-flash-exp-image-generation",
-    ]
+    """Generates images using OpenAI DALL-E 3."""
 
     def __init__(self):
-        self.api_key = Config.GOOGLE_API_KEY
+        self.api_key = Config.OPENAI_API_KEY
         self.output_dir = "temp_processing"
         os.makedirs(self.output_dir, exist_ok=True)
+        self.client = OpenAI(api_key=self.api_key) if self.api_key else None
 
     @retry_with_backoff(max_attempts=2, base_delay=3.0)
     def generate_image(self, prompt: str, index: int = 0) -> str:
-        """Generate a single image, trying multiple models as fallback."""
-        logger.info(f"🎨 Generating image #{index}: {prompt[:50]}...")
+        """Generate a single image using OpenAI DALL-E 3."""
+        if not self.client:
+            logger.error("❌ OpenAI API key missing — cannot generate images")
+            raise Exception("OpenAI API key missing")
 
-        last_error = ""
-        for model in self.MODELS_TO_TRY:
-            try:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:predict?key={self.api_key}"
-                payload = {
-                    "instances": [{"prompt": prompt}],
-                    "parameters": {"sampleCount": 1}
-                }
+        logger.info(f"🎨 Generating DALL-E image #{index}: {prompt[:50]}...")
 
-                response = requests.post(url, json=payload, timeout=60)
-                if response.status_code == 200:
-                    data = response.json()
-                    if "predictions" in data and data["predictions"]:
-                        img_data = base64.b64decode(data["predictions"][0]["bytesBase64Encoded"])
-                        path = os.path.join(self.output_dir, f"img_{int(time.time())}_{index}.png")
-                        with open(path, "wb") as f:
-                            f.write(img_data)
-                        logger.info(f"✅ Image #{index} generated with {model}")
-                        return path
-                else:
-                    last_error = f"{model}: {response.status_code} - {response.text[:200]}"
-                    logger.warning(f"⚠️ {model} failed: {response.status_code}")
-            except Exception as e:
-                last_error = f"{model}: {e}"
-                continue
-
-        raise Exception(f"All Imagen models failed. Last error: {last_error}")
+        try:
+            response = self.client.images.generate(
+                model="dall-e-3",
+                prompt=prompt,
+                size="1024x1024",
+                quality="standard",
+                n=1,
+            )
+            image_url = response.data[0].url
+            
+            # Download the image
+            img_response = requests.get(image_url, timeout=30)
+            if img_response.status_code == 200:
+                path = os.path.join(self.output_dir, f"img_{int(time.time())}_{index}.png")
+                with open(path, "wb") as f:
+                    f.write(img_response.content)
+                logger.info(f"✅ Image #{index} generated with DALL-E 3")
+                return path
+            else:
+                raise Exception(f"Failed to download image: {img_response.status_code}")
+                
+        except Exception as e:
+            logger.error(f"❌ DALL-E generation failed: {e}")
+            raise
 
     def generate_carousel_images(self, prompts: list[str]) -> list[str]:
         """Generate images in parallel using ThreadPoolExecutor."""

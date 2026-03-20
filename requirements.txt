@@ -5,3 +5,4 @@ Pillow
 beautifulsoup4
 SQLAlchemy>=2.0.0
 pytest>=7.0.0
+requests-oauthlib>=1.3.1
